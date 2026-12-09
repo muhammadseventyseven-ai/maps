@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Europe Travel Map & Driving Distance Calculator</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,sans-serif;display:flex;height:100vh;color:#1f2933}
+  #side{width:340px;padding:18px;overflow:auto;border-right:1px solid #dde3ea;background:#f8fafc}
+  #map{flex:1}
+  h1{font-size:18px;margin:0 0 4px} .sub{font-size:12px;color:#617080;margin-bottom:14px}
+  .card{background:#fff;border:1px solid #dde3ea;border-radius:10px;padding:12px;margin-bottom:12px}
+  .row{display:flex;justify-content:space-between;gap:8px;margin:6px 0;font-size:14px}
+  .row b{font-weight:600} .big{font-size:22px;font-weight:700}
+  .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#617080}
+  button{padding:8px 10px;border:1px solid #c5ced8;border-radius:8px;background:#fff;cursor:pointer;font-size:13px}
+  button:hover{background:#eef2f6} .btns{display:flex;gap:8px;flex-wrap:wrap}
+  .leg div{font-size:13px;margin:4px 0;display:flex;align-items:center;gap:8px}
+  .dot{width:12px;height:12px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #888}
+  #searchWrap{position:relative;margin-bottom:14px}
+  #search{width:100%;padding:9px 12px;border:1px solid #c5ced8;border-radius:8px;font-size:14px}
+  #results{position:absolute;left:0;right:0;top:100%;margin-top:4px;background:#fff;border:1px solid #dde3ea;border-radius:8px;
+    box-shadow:0 6px 18px rgba(0,0,0,.12);max-height:260px;overflow:auto;z-index:1000;display:none}
+  #results div{padding:8px 12px;font-size:14px;cursor:pointer;display:flex;align-items:center;gap:8px}
+  #results div:hover,#results div.act{background:#eef2f6}
+  .err{color:#b42318;font-size:13px} .note{font-size:11px;color:#617080;margin-top:6px}
+  .pin{width:14px;height:14px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #555}
+  .pin.pinned{box-shadow:0 0 0 3px #f59e0b}
+  .pinbtn{padding:3px 7px;font-size:15px;line-height:1;opacity:.55}
+  .pinbtn.on{background:#fef3c7;border-color:#f59e0b;opacity:1}
+  .nrow{display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .style-ctl{background:#fff;padding:6px 8px;border-radius:8px;box-shadow:0 1px 6px rgba(0,0,0,.3);font-size:12px}
+  .style-ctl label{display:block;color:#617080;margin-bottom:3px;font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+  .style-ctl select{font-size:13px;padding:4px;border:1px solid #c5ced8;border-radius:6px}
+  .pin.sel{width:20px;height:20px;box-shadow:0 0 0 3px #111}
+  .leaflet-tooltip.nm{background:rgba(255,255,255,.85);border:none;box-shadow:none;font-weight:600;font-size:11px;padding:1px 4px}
+  @media(max-width:800px){body{flex-direction:column-reverse}#side{width:100%;height:42%}}
+</style>
+</head>
+<body>
+<div id="side">
+  <h1>Europe Travel Map</h1>
+  <div class="sub">Search or click two places to get the driving route. Use 📌 to pin a start city.</div>
+  <div id="searchWrap">
+    <input id="search" type="search" placeholder="Search any city or village…" autocomplete="off">
+    <div id="results"></div>
+  </div>
+  <div class="card" id="sel"></div>
+  <div class="card" id="info" style="display:none"></div>
+  <div class="btns" style="margin-bottom:12px">
+    <button id="clearBtn">Clear Route</button>
+    <button id="resetBtn">Reset Selection</button>
+  </div>
+  <div class="card leg"><div class="lbl">Legend</div></div>
+</div>
+<div id="map"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+/* ================= CONFIGURATION ================= */
+// Routing provider: "ors" (openrouteservice, needs a free API key) or "osrm" (public demo server, no key).
+// For production use, an ORS key is recommended: https://openrouteservice.org/dev/#/signup
+const CONFIG = { provider: "ors", orsKey: "",
+  r2rKey: "" };   // r2rKey: optional Rome2Rio API key -> shows train & flight time/distance inside the panel   // paste key here; with an empty key the app falls back to OSRM
+
+/* ================= DESTINATIONS =================
+   To add a new one: add a line to the right group  [name, latitude, longitude] */
+const COUNTRIES = {
+  Italy:       { color: "#2e7d32" },
+  Austria:     { color: "#c62828" },
+  Switzerland: { color: "#1565c0" }
+};
+const DESTINATIONS = [
+  { country: "Italy", group: "Main Cities", places: [
+    ["Milan",45.4642,9.1900],["Venice",45.4408,12.3155],["Verona",45.4384,10.9916],
+    ["Genoa",44.4056,8.9463],["Florence",43.7696,11.2558],["Rome",41.9028,12.4964],
+    ["Bologna",44.4949,11.3426],["Pisa",43.7228,10.4017],["Bolzano",46.4983,11.3548]]},
+  { country: "Italy", group: "Lake Como", places: [
+    ["Como City Center",45.8081,9.0852],["Varenna",46.0100,9.2843],["Bellagio",45.9871,9.2616]]},
+  { country: "Italy", group: "Lake Garda", places: [
+    ["Sirmione",45.4917,10.6071],["Riva del Garda",45.8858,10.8421],["Limone sul Garda",45.8142,10.7921]]},
+  { country: "Italy", group: "Dolomites & Northern Italy", places: [
+    ["Ortisei",46.5746,11.6717],["Cortina d'Ampezzo",46.5405,12.1357],
+    ["San Candido",46.7348,12.2835],["Brunico",46.7966,11.9366]]},
+  { country: "Austria", group: "Austria", places: [
+    ["Innsbruck",47.2692,11.4041],["Zell am See",47.3257,12.7943],["Kaprun",47.2736,12.7547],
+    ["Hallstatt",47.5622,13.6493],["Salzburg",47.8095,13.0550]]},
+  { country: "Switzerland", group: "Switzerland", places: [
+    ["St. Moritz",46.4908,9.8355]]}
+];
+
+/* ================= MAP ================= */
+const map = L.map("map",{zoomControl:true}).setView([45.0,11.5],6);
+// Base map styles. Each style lists tile sources tried in order (automatic fallback if one fails to load).
+const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+const ES = (path,extra)=>({url:ESRI+path+"/MapServer/tile/{z}/{y}/{x}",opt:Object.assign({maxZoom:19,attribution:"Tiles &copy; Esri"},extra||{})});
+const OSM_SRC = {url:"https://tile.openstreetmap.org/{z}/{x}/{y}.png",opt:{maxZoom:18,attribution:"&copy; OpenStreetMap contributors"}};
+const MAP_STYLES = {
+  streets:  {name:"Streets",          sources:[ES("World_Street_Map"),OSM_SRC]},
+  light:    {name:"Light (minimal)",  sources:[ES("Canvas/World_Light_Gray_Base",{maxNativeZoom:16})],
+             labels:ES("Canvas/World_Light_Gray_Reference",{maxNativeZoom:16})},
+  natgeo:   {name:"Classic (NatGeo)", sources:[ES("NatGeo_World_Map",{maxNativeZoom:16})]},
+  terrain:  {name:"Terrain / Topo",   sources:[ES("World_Topo_Map")]},
+  satellite:{name:"Satellite",        sources:[ES("World_Imagery")],
+             labels:ES("Reference/World_Boundaries_and_Places")},
+  dark:     {name:"Dark",             sources:[ES("Canvas/World_Dark_Gray_Base",{maxNativeZoom:16})],
+             labels:ES("Canvas/World_Dark_Gray_Reference",{maxNativeZoom:16})}
+};
+let styleId = "streets";
+try{ const saved = localStorage.getItem("mapStyle"); if(MAP_STYLES[saved]) styleId = saved; }catch(e){}
+let baseLayer = null, labelLayer = null;
+function setStyle(id){
+  styleId = id;
+  try{ localStorage.setItem("mapStyle",id); }catch(e){}
+  const st = MAP_STYLES[id]; let idx = 0, errs = 0;
+  if(baseLayer) map.removeLayer(baseLayer);
+  if(labelLayer){ map.removeLayer(labelLayer); labelLayer = null; }
+  const load = ()=>{
+    if(baseLayer) map.removeLayer(baseLayer);
+    const src = st.sources[idx]; errs = 0;
+    baseLayer = L.tileLayer(src.url,src.opt).addTo(map); baseLayer.bringToBack();
+    baseLayer.on("tileerror",()=>{ if(++errs===3 && idx < st.sources.length-1){ idx++; load(); } });
+  };
+  load();
+  if(st.labels){ labelLayer = L.tileLayer(st.labels.url,st.labels.opt).addTo(map); labelLayer.bringToFront(); }
+  document.body.classList.toggle("dark-map", id==="dark");
+}
+// style picker shown on the map (top-right)
+const StyleControl = L.Control.extend({
+  options:{position:"topright"},
+  onAdd(){
+    const box = L.DomUtil.create("div","style-ctl");
+    box.innerHTML = '<label>Map style</label><select>'+Object.entries(MAP_STYLES)
+      .map(([k,v])=>`<option value="${k}">${v.name}</option>`).join("")+'</select>';
+    const sel = box.querySelector("select"); sel.value = styleId;
+    sel.onchange = ()=>setStyle(sel.value);
+    L.DomEvent.disableClickPropagation(box);
+    return box;
+  }
+});
+new StyleControl().addTo(map);
+setStyle(styleId);
+map.fitBounds([[43.2,7.8],[47.9,13.9]]);   // Italy + neighbours
+
+const markerLayer = L.layerGroup().addTo(map);   // permanent
+const routeLayer  = L.layerGroup().addTo(map);   // temporary
+const markers = [];
+let selected = [], busy = 0;
+
+DESTINATIONS.forEach(g => g.places.forEach(([name,lat,lng]) => {
+  const color = COUNTRIES[g.country].color;
+  const d = { name, lat, lng, country:g.country, color };
+  d.marker = L.marker([lat,lng],{icon:pinIcon(color,false),title:name})
+    .bindTooltip(name,{permanent:true,direction:"right",offset:[8,0],className:"nm"})
+    .on("click",()=>pick(d)).addTo(markerLayer);
+  markers.push(d);
+}));
+
+function pinIcon(color,sel,pin){
+  return L.divIcon({className:"",html:`<div class="pin ${sel?"sel":""} ${pin?"pinned":""}" style="background:${color}"></div>`,
+    iconSize:sel?[20,20]:[14,14],iconAnchor:sel?[10,10]:[7,7]});
+}
+
+/* legend */
+document.querySelector(".leg").insertAdjacentHTML("beforeend",
+  Object.entries(COUNTRIES).map(([c,v])=>`<div><span class="dot" style="background:${v.color}"></span>${c}</div>`).join("")
+  + '<div><span class="dot" style="background:#7e22ce"></span>Searched place (temporary)</div>');
+
+/* ================= SELECTION ================= */
+let pinned = null;          // a pinned city stays as the Start; any city you pick next is routed from it
+function pick(d){
+  if (pinned){
+    if (d === pinned) return;                         // pinned city: unpin it with its pin button
+    clearRoute(true);                                 // drops the old route, then routes pinned -> new city
+    if (selected.includes(d)) selected = [pinned];    // clicking the other selected city releases it
+    else { selected = [pinned, d]; }
+    refreshMarkers(); renderSel();
+    if (selected.length === 2) calcRoute();
+    return;
+  }
+  if (selected.includes(d)){
+    if (selected.length === 2){
+      // Clicking one of the two route cities: drop the route, keep ONLY the clicked city as the new start.
+      clearRoute(true);
+      selected = [d];
+    } else {
+      selected = [];                                  // clicking the single selected city deselects it
+    }
+    refreshMarkers(); renderSel(); return;
+  }
+  if (selected.length === 2) clearRoute(false);      // a third city starts a fresh pair
+  selected.push(d); refreshMarkers(); renderSel();
+  if (selected.length === 2) calcRoute();
+}
+const tempPlaces = [];     // places found via search (any town in Italy); removed when no longer selected
+function refreshMarkers(){
+  for(let i=tempPlaces.length-1;i>=0;i--){
+    if(!selected.includes(tempPlaces[i])){ markerLayer.removeLayer(tempPlaces[i].marker); tempPlaces.splice(i,1); }
+  }
+  markers.concat(tempPlaces).forEach(m=>m.marker.setIcon(pinIcon(m.color,selected.includes(m),m===pinned)));
+}
+function renderSel(){
+  const [a,b] = selected;
+  const row=(lbl,d,top)=>`<div class="lbl"${top?' style="margin-top:8px"':''}>${lbl}</div>
+    <div class="nrow"><div class="big">${d?d.name:"—"}</div>
+    ${d?`<button class="pinbtn ${d===pinned?"on":""}" data-pin="${selected.indexOf(d)}" title="${d===pinned?"Unpin":"Pin this city"}">📌</button>`:""}</div>`;
+  const hint = !a ? "Click the first destination on the map or search for it."
+    : !b ? (pinned ? "Pinned — pick any other place to route from it." : "Now click the second destination.")
+    : (pinned ? "Pinned: any new place you pick is routed from "+pinned.name+"." : "");
+  document.getElementById("sel").innerHTML = row("Start",a,false)+row("Destination",b,true)
+    + (hint?`<div class="note">${hint}</div>`:"");
+}
+document.getElementById("sel").addEventListener("click",e=>{
+  const btn=e.target.closest("[data-pin]"); if(!btn) return;
+  const d=selected[+btn.dataset.pin];
+  pinned = (pinned===d) ? null : d;
+  refreshMarkers(); renderSel();
+});
+function clearRoute(keepSel){
+  busy++; routeLayer.clearLayers();
+  document.getElementById("info").style.display="none";
+  if(!keepSel){ selected = pinned ? [pinned] : []; refreshMarkers(); renderSel(); }
+}
+document.getElementById("clearBtn").onclick = ()=>clearRoute(false);   // clears route AND selection
+document.getElementById("resetBtn").onclick = ()=>{
+  pinned = null; clearRoute(false); map.fitBounds([[43.2,7.8],[47.9,13.9]]); };
+
+/* ================= ROUTING ================= */
+async function fetchRoute(a,b){
+  const useORS = CONFIG.provider==="ors" && CONFIG.orsKey;
+  if (useORS){
+    const r = await fetch("https://api.openrouteservice.org/v2/directions/driving-car/geojson",{
+      method:"POST",
+      headers:{"Authorization":CONFIG.orsKey,"Content-Type":"application/json"},
+      body:JSON.stringify({coordinates:[[a.lng,a.lat],[b.lng,b.lat]]})});
+    if(!r.ok) throw new Error("openrouteservice error "+r.status);
+    const f=(await r.json()).features[0];
+    return {km:f.properties.summary.distance/1000, sec:f.properties.summary.duration,
+            coords:f.geometry.coordinates, source:"openrouteservice (OpenStreetMap data)"};
+  }
+  const url=`https://router.project-osrm.org/route/v1/driving/${a.lng},${a.lat};${b.lng},${b.lat}?overview=full&geometries=geojson`;
+  const r = await fetch(url);
+  if(!r.ok) throw new Error("OSRM error "+r.status);
+  const j = await r.json();
+  if(j.code!=="Ok") throw new Error("No route found ("+j.code+")");
+  const rt=j.routes[0];
+  return {km:rt.distance/1000, sec:rt.duration, coords:rt.geometry.coordinates,
+          source:"OSRM public server (OpenStreetMap data)"};
+}
+function haversine(a,b){
+  const R=6371,t=x=>x*Math.PI/180,dl=t(b.lat-a.lat),dn=t(b.lng-a.lng);
+  const h=Math.sin(dl/2)**2+Math.cos(t(a.lat))*Math.cos(t(b.lat))*Math.sin(dn/2)**2;
+  return 2*R*Math.asin(Math.sqrt(h));
+}
+function fmtTime(s){const m=Math.round(s/60),h=Math.floor(m/60);return h?`${h} h ${m%60} min`:`${m} min`;}
+
+async function calcRoute(){
+  const [a,b]=selected, ticket=++busy, info=document.getElementById("info");
+  info.style.display="block"; info.innerHTML='<div class="note">Calculating route…</div>';
+  try{
+    const r = await fetchRoute(a,b);
+    if(ticket!==busy) return;                         // route was cleared meanwhile
+    routeLayer.clearLayers();
+    const line=L.polyline(r.coords.map(c=>[c[1],c[0]]),{color:"#1d4ed8",weight:5,opacity:.85}).addTo(routeLayer);
+    map.fitBounds(line.getBounds(),{padding:[60,60]});
+    info.innerHTML=`
+      <div class="lbl">Driving distance</div><div class="big">${r.km.toFixed(0)} km</div>
+      <div class="lbl" style="margin-top:8px">Estimated driving time</div><div class="big">${fmtTime(r.sec)}</div>
+      <div class="row" style="margin-top:10px"><span>From</span><b>${a.name}</b></div>
+      <div class="row"><span>To</span><b>${b.name}</b></div>
+      <div class="row"><span>Straight-line (reference only)</span><span>${haversine(a,b).toFixed(0)} km</span></div>
+      <div class="note">Data source: ${r.source}. Times assume normal conditions, no traffic.</div>
+      <div id="alt" style="margin-top:12px;border-top:1px solid #dde3ea;padding-top:10px"></div>`;
+    showAlt(a,b,ticket);
+  }catch(e){
+    if(ticket!==busy) return;
+    info.innerHTML=`<div class="err">Could not calculate the route: ${e.message}</div>
+      <div class="note">No distance is shown rather than an estimated one. Check your internet connection or API key.</div>`;
+  }
+}
+/* ================= SEARCH =================
+   1) your own destinations (instant)  2) any place in Italy via OpenStreetMap Nominatim (online) */
+const GEO_COUNTRY = "it,ch,at,fr,es,nl,be,gb,pt,tr,gr,pl,cz,az,ae,eg,ma,ru,th,vn,id,sg,cn,jp,kr";         // search area for online results (ISO codes, comma-separated)
+const CC_NAMES = {it:"Italy",ch:"Switzerland",at:"Austria",fr:"France",es:"Spain",nl:"Netherlands",be:"Belgium",gb:"United Kingdom",pt:"Portugal",tr:"Turkey",gr:"Greece",pl:"Poland",cz:"Czech Republic",az:"Azerbaijan",ae:"United Arab Emirates",eg:"Egypt",ma:"Morocco",ru:"Russia",th:"Thailand",vn:"Vietnam",id:"Indonesia",sg:"Singapore",cn:"China",jp:"Japan",kr:"South Korea"};
+const searchEl = document.getElementById("search"), resultsEl = document.getElementById("results");
+const norm = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+let items = [], activeIdx = 0, geoTimer = null, geoCtl = null, qToken = 0;
+
+function paint(extra){
+  resultsEl.innerHTML = items.length
+    ? items.map((it,i)=>`<div data-i="${i}" class="${i===activeIdx?"act":""}"><span class="dot" style="background:${it.color}"></span>
+        <span>${it.name}</span><span class="note" style="margin:0 0 0 auto;text-align:right">${it.sub}</span></div>`).join("")
+    : '';
+  if(extra) resultsEl.insertAdjacentHTML("beforeend",`<div style="cursor:default;color:#617080;font-size:12px">${extra}</div>`);
+  resultsEl.style.display = (items.length||extra) ? "block" : "none";
+}
+function onInput(){
+  const raw = searchEl.value.trim(), q = norm(raw), token = ++qToken;
+  clearTimeout(geoTimer); if(geoCtl) geoCtl.abort();
+  if(!q){ items=[]; paint(); return; }
+  items = markers.filter(m=>norm(m.name).includes(q))
+                 .map(m=>({kind:"local",d:m,name:m.name,sub:m.country,color:m.color}));
+  activeIdx = 0; paint(raw.length>=3 ? "Searching…" : "");
+  if(raw.length<3) return;
+  geoTimer = setTimeout(async()=>{
+    geoCtl = new AbortController();
+    try{
+      const url = "https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=8&accept-language=en"
+                + "&countrycodes="+GEO_COUNTRY+"&q="+encodeURIComponent(raw);
+      const r = await fetch(url,{signal:geoCtl.signal});
+      if(!r.ok) throw new Error(r.status);
+      const data = await r.json();
+      if(token!==qToken) return;
+      data.forEach(g=>{
+        const lat=+g.lat, lng=+g.lon;
+        if(markers.some(m=>haversine(m,{lat,lng})<3)) return;          // already one of your destinations
+        const parts=g.display_name.split(",").map(x=>x.trim());
+        items.push({kind:"geo",lat,lng,name:g.name||parts[0],color:"#7e22ce",country:CC_NAMES[(g.address||{}).country_code]||"",
+                    sub:parts.slice(1,3).join(", ")});
+      });
+      paint(items.length ? "" : "No place found");
+    }catch(e){
+      if(e.name==="AbortError") return;
+      paint("Online search unavailable — only your destinations are searchable.");
+    }
+  },400);
+}
+function chooseItem(it){
+  resultsEl.style.display="none"; searchEl.value=""; items=[]; ++qToken;
+  let d = it.d;
+  if(it.kind==="geo"){
+    d = tempPlaces.find(t=>Math.abs(t.lat-it.lat)<1e-5 && Math.abs(t.lng-it.lng)<1e-5);
+    if(!d){
+      d = {name:it.name,lat:it.lat,lng:it.lng,country:it.country,color:it.color,temp:true};
+      d.marker = L.marker([d.lat,d.lng],{icon:pinIcon(d.color,false),title:d.name})
+        .bindTooltip(d.name,{permanent:true,direction:"right",offset:[8,0],className:"nm"})
+        .on("click",()=>pick(d)).addTo(markerLayer);
+      tempPlaces.push(d);
+    }
+  }
+  map.flyTo([d.lat,d.lng],Math.max(map.getZoom(),9),{duration:.8});
+  pick(d);
+}
+searchEl.addEventListener("input",onInput);
+searchEl.addEventListener("keydown",e=>{
+  if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+    e.preventDefault(); if(!items.length) return;
+    activeIdx=(activeIdx+(e.key==="ArrowDown"?1:-1)+items.length)%items.length;
+    [...resultsEl.querySelectorAll("[data-i]")].forEach((r,i)=>r.classList.toggle("act",i===activeIdx));
+  } else if(e.key==="Enter" && items[activeIdx]) chooseItem(items[activeIdx]);
+  else if(e.key==="Escape") resultsEl.style.display="none";
+});
+resultsEl.addEventListener("click",e=>{
+  const row=e.target.closest("[data-i]"); if(row) chooseItem(items[+row.dataset.i]);
+});
+document.addEventListener("click",e=>{ if(!document.getElementById("searchWrap").contains(e.target)) resultsEl.style.display="none"; });
+
+
+/* ================= TRAIN & FLIGHT (optional, data from Rome2Rio) ================= */
+const fmtMin = m => { m=Math.round(m); const h=Math.floor(m/60); return h?`${h} h ${m%60} min`:`${m} min`; };
+function r2rLink(a,b){
+  return "https://www.rome2rio.com/map/"+encodeURIComponent(a.name)+"/"+encodeURIComponent(b.name);
+}
+function classify(rt){
+  const segs = rt.segments||[];
+  const kinds = segs.map(sg=>[sg.kind,sg.subkind,sg.segmentKind,sg.vehicle,sg.name].join(" ").toLowerCase()).join(" ")+" "+String(rt.name||"").toLowerCase();
+  if(/flight|plane|\bair\b|\bfly\b/.test(kinds)) return "flight";
+  if(/train|rail/.test(kinds) && !/\bbus\b|coach|ferry|\bcar\b|drive/.test(kinds)) return "train";
+  return null;
+}
+async function showAlt(a,b,ticket){
+  const box=document.getElementById("alt"); if(!box) return;
+  const link=`<a href="${r2rLink(a,b)}" target="_blank" rel="noopener">See trains &amp; flights for this trip on Rome2Rio ↗</a>`;
+  if(!CONFIG.r2rKey){
+    box.innerHTML=`<div class="lbl">Train &amp; flight</div><div class="note">${link}</div>
+      <div class="note">To show their time and distance here, add a Rome2Rio API key in CONFIG.</div>`; return;
+  }
+  box.innerHTML='<div class="lbl">Train &amp; flight</div><div class="note">Checking availability…</div>';
+  try{
+    const url=`https://free.rome2rio.com/api/1.4/json/Search?key=${encodeURIComponent(CONFIG.r2rKey)}`
+      +`&oName=${encodeURIComponent(a.name)}&dName=${encodeURIComponent(b.name)}&oPos=${a.lat},${a.lng}&dPos=${b.lat},${b.lng}`;
+    const r=await fetch(url); if(!r.ok) throw new Error("Rome2Rio error "+r.status);
+    const data=await r.json(); if(ticket!==busy) return;
+    const best={};
+    (data.routes||[]).forEach(rt=>{
+      const k=classify(rt); const dur=rt.totalDuration;
+      if(k && dur && (!best[k]||dur<best[k].totalDuration)) best[k]=rt;
+    });
+    const line=(icon,label,rt)=>rt?`<div class="row"><span>${icon} ${label}</span><b>${fmtMin(rt.totalDuration)} · ${Math.round(rt.distance)} km</b></div>`:"";
+    const rows=line("🚆","Train",best.train)+line("✈️","Flight",best.flight);
+    box.innerHTML=`<div class="lbl">Train &amp; flight</div>`
+      +(rows||'<div class="note">No train or flight option returned for this trip.</div>')
+      +`<div class="note">Door-to-door estimate from Rome2Rio (includes transfers). ${link}</div>`;
+  }catch(e){
+    if(ticket!==busy) return;
+    box.innerHTML=`<div class="lbl">Train &amp; flight</div><div class="err">${e.message}</div><div class="note">${link}</div>`;
+  }
+}
+
+renderSel();
+</script>
+</body>
+</html>
